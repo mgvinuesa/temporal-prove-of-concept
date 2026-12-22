@@ -8,7 +8,7 @@ from temporalio.client import Client
 from temporalio.worker import Worker
 
 from poc.agents import ALL_ACTIVITIES
-from poc.models import TASK_QUEUE
+from poc.config import TASK_QUEUE, TEMPORAL_ADDRESS
 from poc.cli_agents import run_cli_agent
 from poc.cli_workflow import MultiCliWorkflow
 from poc.workflows import AgentPipelineWorkflow
@@ -19,7 +19,7 @@ async def main() -> None:
     logging.getLogger("temporalio").setLevel(logging.WARNING)
     logging.getLogger("temporalio.activity").setLevel(logging.INFO)
     activity.logger.activity_info_on_message = False  # logs más limpios
-    client = await Client.connect(os.getenv("TEMPORAL_ADDRESS", "localhost:7233"))
+    client = await Client.connect(TEMPORAL_ADDRESS)
     worker = Worker(client, task_queue=TASK_QUEUE, workflows=[AgentPipelineWorkflow, MultiCliWorkflow],
                     activities=[*ALL_ACTIVITIES, run_cli_agent])
     print(f"Worker escuchando en la cola '{TASK_QUEUE}' (pid {os.getpid()}). Ctrl+C para parar.", flush=True)

@@ -1,8 +1,6 @@
 """Tipos compartidos entre workflow, agentes (activities) y el lanzador."""
 from dataclasses import dataclass, field
 
-TASK_QUEUE = "agents"
-
 
 @dataclass
 class Fault:

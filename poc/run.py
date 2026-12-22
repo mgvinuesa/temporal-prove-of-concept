@@ -8,13 +8,13 @@
   uv run python -m poc.run watch <workflow_id>   # vuelve a engancharse a uno en curso
 """
 import asyncio
-import os
 import sys
 import time
 
 from temporalio.client import Client, WorkflowFailureError, WorkflowHandle
 
-from poc.models import TASK_QUEUE, Fault, PipelineInput
+from poc.config import TASK_QUEUE, TEMPORAL_ADDRESS
+from poc.models import Fault, PipelineInput
 from poc.cli_workflow import CliPipelineInput, MultiCliWorkflow
 from poc.workflows import AgentPipelineWorkflow
 
@@ -55,7 +55,7 @@ CLI_SCENARIOS: dict[str, tuple[str, CliPipelineInput]] = {
 
 
 async def connect() -> Client:
-    return await Client.connect(os.getenv("TEMPORAL_ADDRESS", "localhost:7233"))
+    return await Client.connect(TEMPORAL_ADDRESS)
 
 
 async def follow(handle: WorkflowHandle) -> None:
