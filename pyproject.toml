@@ -1,0 +1,12 @@
+[project]
+name = "temporal-agents-poc"
+version = "0.1.0"
+description = "POC: orquestación de agentes de IA (simulados y CLI reales) con Temporal"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "temporalio>=1.38.0",
+]
+
+[tool.uv]
+package = false

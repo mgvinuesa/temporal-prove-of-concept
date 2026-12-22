@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+*.pyc
+*.log
+out/
+agent_work/
+temporal.db*
