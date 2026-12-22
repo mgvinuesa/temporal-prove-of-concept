@@ -22,12 +22,20 @@ CALLBACK_PATH = "/callbacks/review"
 
 
 def _log(msg: str) -> None:
+    """Log de la activity con el intento actual."""
     activity.logger.info(f"[review] intento {activity.info().attempt}: {msg}")
 
 
 @activity.defn
 async def draft_content(task: DraftTask) -> str:
-    """Redactor simulado: genera un borrador en Markdown que incorpora el feedback recibido."""
+    """Redactor simulado: genera un borrador en Markdown que incorpora el feedback recibido.
+
+    Args:
+        task: tema, número de ronda y comentarios acumulados del revisor.
+
+    Returns:
+        El borrador en Markdown, con una sección de cambios aplicados si hay feedback.
+    """
     await asyncio.sleep(SIMULATED_WRITE_S)
     body = [
         f"# {task.topic}",
@@ -46,7 +54,14 @@ async def draft_content(task: DraftTask) -> str:
 
 
 async def _post_signed(url: str, payload: dict) -> tuple[int, str]:
-    """POST JSON firmado. Devuelve (status, texto). Errores de red -> PortalUnavailable."""
+    """Envía ``payload`` como JSON firmado; añade ``Idempotency-Key`` si lleva ``review_id``.
+
+    Returns:
+        ``(status_http, cuerpo_de_la_respuesta)``.
+
+    Raises:
+        ApplicationError: ``PortalUnavailable`` (reintentable) si hay error de red o timeout.
+    """
     body = json.dumps(payload, ensure_ascii=False).encode()
     headers = {"Content-Type": "application/json", SIGNATURE_HEADER: sign(body)}
     if "review_id" in payload:
@@ -61,6 +76,12 @@ async def _post_signed(url: str, payload: dict) -> tuple[int, str]:
 
 
 def _raise_for_status(status: int, text: str) -> None:
+    """Traduce un código HTTP de error del portal a un ``ApplicationError`` tipado.
+
+    Raises:
+        ApplicationError: ``PortalUnavailable`` (reintentable) con 5xx y
+            ``PortalRejected`` (no reintentable) con 4xx.
+    """
     if status >= 500:
         raise ApplicationError(f"Portal {status}: {text[:200]}", type=ErrorType.PORTAL_UNAVAILABLE)
     if status >= 400:
@@ -72,8 +93,18 @@ def _raise_for_status(status: int, text: str) -> None:
 async def send_review_webhook(req: ReviewRequest) -> str:
     """Envía la petición de revisión al portal (webhook saliente firmado).
 
-    El portal llamará a ``callback_url`` cuando el revisor decida. Devuelve la URL
-    donde el revisor puede ver la revisión.
+    El portal llamará a ``callback_url`` (el gateway) cuando el revisor decida. Es
+    idempotente por ``req.review_id``: un reintento no duplica la revisión.
+
+    Args:
+        req: revisión a crear (``review_id`` = ``<workflow_id>-r<ronda>``).
+
+    Returns:
+        URL del portal donde el revisor puede ver la revisión.
+
+    Raises:
+        ApplicationError: ``PortalUnavailable`` (reintentable) si el portal no responde
+            o devuelve 5xx; ``PortalRejected`` (no reintentable) si devuelve 4xx.
     """
     payload = {**asdict(req), "callback_url": REVIEW_GATEWAY_URL + CALLBACK_PATH}
     status, text = await _post_signed(f"{REVIEW_PORTAL_URL}/api/reviews", payload)
@@ -84,7 +115,18 @@ async def send_review_webhook(req: ReviewRequest) -> str:
 
 @activity.defn
 async def close_review(review_id: str, reason: str) -> str:
-    """Pide al portal que cierre una revisión pendiente (p. ej. por timeout) para que nadie la decida tarde."""
+    """Pide al portal que cierre una revisión pendiente para que nadie la decida tarde.
+
+    Args:
+        review_id: revisión a cerrar.
+        reason: motivo que el portal guarda como comentario (p. ej. ``timeout``).
+
+    Returns:
+        ``"closed"``.
+
+    Raises:
+        ApplicationError: ``PortalUnavailable`` o ``PortalRejected``, como ``send_review_webhook``.
+    """
     status, text = await _post_signed(f"{REVIEW_PORTAL_URL}/api/reviews/{review_id}/close",
                                       {"review_id": review_id, "reason": reason})
     _raise_for_status(status, text)

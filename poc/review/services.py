@@ -19,6 +19,7 @@ from poc.review import gateway, portal
 
 
 async def _serve(app: web.Application, url: str, name: str) -> web.AppRunner:
+    """Sirve ``app`` en ``localhost`` con el puerto de ``url``; devuelve el runner para pararla."""
     runner = web.AppRunner(app)
     await runner.setup()
     await web.TCPSite(runner, "localhost", urlparse(url).port).start()

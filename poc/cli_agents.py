@@ -75,12 +75,20 @@ async def run_cli_agent(task: CliTask) -> CliResult:
     produce cualquier otra excepción, mata el proceso y espera a que termine antes de
     propagarla.
 
+    Args:
+        task: proveedor, papel, prompt y fallo inyectado (solo ``transient``).
+
+    Returns:
+        ``CliResult`` con la respuesta, el intento y la duración en segundos.
+
     Raises:
-        ApplicationError: con tipo ``AuthError``, ``CliMissing``, ``RateLimited`` o ``CliError``.
+        ApplicationError: ``AuthError`` o ``CliMissing`` (no reintentables) y
+            ``RateLimited`` o ``CliError`` (reintentables).
     """
     info = activity.info()
 
     def log(msg: str) -> None:
+        """Log de la activity con proveedor, papel e intento."""
         activity.logger.info(f"[{task.provider}/{task.role}] intento {info.attempt}: {msg}")
 
     if task.fault.mode == "transient" and info.attempt <= task.fault.fail_attempts:

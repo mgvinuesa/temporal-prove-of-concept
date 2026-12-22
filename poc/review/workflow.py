@@ -90,6 +90,16 @@ class ContentReviewWorkflow(EventLog):
     # ---------- orquestación ----------
     @workflow.run
     async def run(self, inp: ReviewInput) -> dict[str, Any]:
+        """Ejecuta rondas de redacción y revisión hasta que el revisor decide.
+
+        Returns:
+            El estado final (``self.state``) si el contenido se aprueba y publica.
+
+        Raises:
+            ApplicationError: ``ReviewRejected`` si el revisor rechaza, ``ReviewTimeout``
+                si nadie decide a tiempo y ``MaxRounds`` si se agotan las rondas. Todos
+                llevan el estado como detalle y no son reintentables.
+        """
         wf_id = workflow.info().workflow_id
         feedback: list[str] = []
         draft = ""

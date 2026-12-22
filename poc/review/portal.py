@@ -44,14 +44,17 @@ class Store:
         self.fail_next = 0  # inyección de fallos para probar reintentos del workflow
 
     def save(self) -> None:
+        """Vuelca todas las revisiones a ``self.path`` (se llama tras cada cambio)."""
         self.path.write_text(json.dumps(self.items, ensure_ascii=False, indent=2), "utf-8")
 
 
 def _now() -> str:
+    """Hora local ``HH:MM:SS`` para mostrar en el portal y en sus logs."""
     return datetime.now().strftime("%H:%M:%S")
 
 
 def _store(request: web.Request) -> Store:
+    """Almacén de revisiones de la aplicación."""
     return request.app["store"]
 
 
@@ -111,7 +114,14 @@ async def inject_failures(request: web.Request) -> web.Response:
 
 
 async def _decide(request: web.Request, rid: str, decision: str, comment: str, reviewer: str) -> tuple[bool, str]:
-    """Envía la decisión a la ``callback_url`` y, si el destino la acepta, la guarda."""
+    """Envía la decisión a la ``callback_url`` y, si el destino la acepta, la guarda.
+
+    Solo guarda la decisión si el callback responde 200; así el portal y el workflow
+    nunca discrepan.
+
+    Returns:
+        ``(aceptada, mensaje)``: el mensaje es la respuesta del destino o el motivo del rechazo.
+    """
     store = _store(request)
     item = store.items.get(rid)
     if not item:

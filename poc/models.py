@@ -174,7 +174,14 @@ class ReviewInput:
 
 @dataclass
 class DraftTask:
-    """Entrada de la activity ``draft_content``: tema, ronda y feedback del revisor."""
+    """Entrada de la redacción en ``ContentReviewWorkflow``.
+
+    Atributos:
+        topic: tema del contenido.
+        round: ronda actual (empieza en 1).
+        feedback: comentarios del revisor de las rondas anteriores, en orden.
+        previous_draft: borrador de la ronda anterior (lo usa el redactor por CLI).
+    """
 
     topic: str
     round: int

@@ -25,7 +25,16 @@ def _log(task: AgentTask, msg: str) -> None:
 
 
 async def _work(task: AgentTask, seconds: float = 1.0) -> None:
-    """Simula la llamada al LLM (``seconds`` de latencia) aplicando el fallo inyectado."""
+    """Simula la llamada al LLM (``seconds`` de latencia) aplicando el fallo inyectado.
+
+    Args:
+        task: entrada del agente; ``task.fault`` decide el fallo (ver ``models.Fault``).
+        seconds: latencia simulada en el camino normal, con heartbeat cada ``HEARTBEAT_EVERY_S``.
+
+    Raises:
+        ApplicationError: ``RateLimited`` (reintentable) o ``InvalidPrompt`` (no
+            reintentable) si se le inyecta un fallo ``transient`` o ``fatal``.
+    """
     info = activity.info()
     f = task.fault
 
@@ -63,7 +72,15 @@ async def _work(task: AgentTask, seconds: float = 1.0) -> None:
 
 @activity.defn
 async def research_agent(task: AgentTask) -> AgentResult:
-    """Investigador: devuelve hallazgos sobre ``task.prompt``."""
+    """Investigador: devuelve hallazgos sobre ``task.prompt``.
+
+    Returns:
+        ``AgentResult`` con el texto de los hallazgos y el intento en que se lograron.
+
+    Raises:
+        ApplicationError: ``RateLimited`` (reintentable) o ``InvalidPrompt`` (no
+            reintentable) si se le inyecta un fallo ``transient`` o ``fatal``.
+    """
     await _work(task, 1.5)
     _log(task, "OK")
     return AgentResult(task.agent, f"Hallazgos de {task.agent} sobre '{task.prompt}'", activity.info().attempt)
@@ -71,7 +88,15 @@ async def research_agent(task: AgentTask) -> AgentResult:
 
 @activity.defn
 async def writer_agent(task: AgentTask) -> AgentResult:
-    """Escritor principal: redacta un borrador a partir de las notas."""
+    """Escritor principal: redacta un borrador a partir de las notas de ``task.prompt``.
+
+    Returns:
+        ``AgentResult`` con el borrador.
+
+    Raises:
+        ApplicationError: ``RateLimited`` (reintentable) o ``InvalidPrompt`` (no
+            reintentable) si se le inyecta un fallo ``transient`` o ``fatal``.
+    """
     await _work(task, 2)
     _log(task, "OK")
     return AgentResult(task.agent, f"BORRADOR basado en: {task.prompt[:120]}...", activity.info().attempt)
@@ -79,7 +104,11 @@ async def writer_agent(task: AgentTask) -> AgentResult:
 
 @activity.defn
 async def fallback_writer_agent(task: AgentTask) -> AgentResult:
-    """Escritor de respaldo (otro modelo) que usa el workflow si el principal falla sin remedio."""
+    """Escritor de respaldo (otro modelo) que usa el workflow si el principal falla sin remedio.
+
+    Returns:
+        ``AgentResult`` con el borrador alternativo.
+    """
     await _work(task, 1)
     _log(task, "OK (modelo de respaldo)")
     return AgentResult(task.agent, f"BORRADOR (fallback) sobre: {task.prompt[:80]}...", activity.info().attempt)
@@ -87,7 +116,16 @@ async def fallback_writer_agent(task: AgentTask) -> AgentResult:
 
 @activity.defn
 async def reviewer_agent(task: AgentTask) -> AgentResult:
-    """Revisor: devuelve ``APPROVED`` o ``CHANGES: ...`` (con ``reject_once`` rechaza la ronda 1)."""
+    """Revisor del borrador recibido en ``task.prompt``.
+
+    Returns:
+        ``AgentResult`` cuyo ``output`` es ``APPROVED`` o ``CHANGES: <motivo>``. Con el
+        fallo ``reject_once`` pide cambios cuando ``task.review_round`` es 1.
+
+    Raises:
+        ApplicationError: ``RateLimited`` (reintentable) o ``InvalidPrompt`` (no
+            reintentable) si se le inyecta un fallo ``transient`` o ``fatal``.
+    """
     await _work(task, 1)
     reject = task.fault.mode == "reject_once" and task.review_round == 1
     verdict = "CHANGES: añade ejemplos" if reject else "APPROVED"
@@ -99,7 +137,15 @@ async def reviewer_agent(task: AgentTask) -> AgentResult:
 
 @activity.defn
 async def reserve_budget(task: AgentTask) -> str:
-    """Reserva presupuesto de tokens. Se compensa con ``release_budget``."""
+    """Reserva presupuesto de tokens. Se compensa con ``release_budget``.
+
+    Returns:
+        Identificador de la reserva.
+
+    Raises:
+        ApplicationError: ``RateLimited`` (reintentable) o ``InvalidPrompt`` (no
+            reintentable) si se le inyecta un fallo ``transient`` o ``fatal``.
+    """
     await _work(task, 0.5)
     _log(task, "reservados 50k tokens de presupuesto")
     return "budget-50k"
@@ -114,7 +160,17 @@ async def release_budget(task: AgentTask) -> str:
 
 @activity.defn
 async def publish(task: AgentTask) -> str:
-    """Escribe el borrador en ``out/<workflow_id>.md`` (idempotente). Se compensa con ``unpublish``."""
+    """Escribe el borrador ``task.prompt`` en ``out/<workflow_id>.md``. Se compensa con ``unpublish``.
+
+    Es idempotente: si Temporal la reintenta, reescribe el mismo fichero.
+
+    Returns:
+        Ruta absoluta del fichero publicado.
+
+    Raises:
+        ApplicationError: ``RateLimited`` (reintentable) o ``InvalidPrompt`` (no
+            reintentable) si se le inyecta un fallo ``transient`` o ``fatal``.
+    """
     await _work(task, 0.5)
     OUT_DIR.mkdir(exist_ok=True)
     path = OUT_DIR / f"{activity.info().workflow_id}.md"
@@ -134,7 +190,15 @@ async def unpublish(task: AgentTask) -> str:
 
 @activity.defn
 async def notify(task: AgentTask) -> str:
-    """Notifica la publicación (último paso; si falla, se compensa todo lo anterior)."""
+    """Notifica la publicación (último paso; si falla, se compensa todo lo anterior).
+
+    Args:
+        task: ``task.prompt`` lleva la ruta del contenido publicado.
+
+    Raises:
+        ApplicationError: ``RateLimited`` (reintentable) o ``InvalidPrompt`` (no
+            reintentable) si se le inyecta un fallo ``transient`` o ``fatal``.
+    """
     await _work(task, 0.5)
     _log(task, "notificación enviada")
     return "notified"
