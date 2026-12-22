@@ -2,7 +2,8 @@
 
 Flujo: reservar presupuesto -> 3 investigadores en paralelo -> escritor (con fallback)
 -> bucle escritor/revisor -> aprobación humana opcional (signal) -> publicar -> notificar.
-Si algo falla sin remedio, se ejecutan las compensaciones en orden inverso (Saga).
+Si algo falla sin remedio, o el workflow se cancela, se ejecutan las compensaciones
+en orden inverso (Saga).
 
 El código del workflow es determinista: el estado (``self.state``) se reconstruye
 reproduciendo el historial de eventos si el worker se reinicia.
@@ -13,7 +14,7 @@ from typing import Any, Callable
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
-from temporalio.exceptions import ActivityError, ApplicationError
+from temporalio.exceptions import ActivityError, ApplicationError, is_cancelled_exception
 
 from poc.workflow_state import EventLog
 
@@ -146,15 +147,29 @@ class AgentPipelineWorkflow(EventLog):
             self._step("completed")
             return self.state
 
-        except Exception as err:  # noqa: BLE001 - cualquier fallo dispara la Saga
+        except (Exception, asyncio.CancelledError) as err:  # noqa: BLE001 - cualquier fallo dispara la Saga
+            # CancelledError no hereda de Exception: hay que capturarlo aparte para
+            # que cancelar el workflow también compense lo ya hecho.
+            if is_cancelled_exception(err):
+                self._event("workflow cancelado")
+                await self._compensate(inp, compensations)
+                self._step("cancelled")
+                raise
             cause = err.cause if isinstance(err, ActivityError) and err.cause else err
             self._event(f"ERROR: {cause}")
-            self._step("compensating")
-            for comp in reversed(compensations):
-                await workflow.execute_activity(comp, self._task(inp, "saga", inp.topic), **SIDE_EFFECT_OPTS)
-                self._event(f"compensado: {comp.__name__}")
+            await self._compensate(inp, compensations)
             self._step("failed")
             raise ApplicationError(f"Pipeline fallido: {cause}", self.state, non_retryable=True) from err
+
+    async def _compensate(self, inp: PipelineInput, compensations: list[Callable[..., Any]]) -> None:
+        """Ejecuta las compensaciones en orden inverso; si una falla, lo registra y sigue con las demás."""
+        self._step("compensating")
+        for comp in reversed(compensations):
+            try:
+                await workflow.execute_activity(comp, self._task(inp, "saga", inp.topic), **SIDE_EFFECT_OPTS)
+                self._event(f"compensado: {comp.__name__}")
+            except ActivityError as e:
+                self._event(f"compensación FALLIDA: {comp.__name__}: {e.cause or e}")
 
     async def _write(self, inp: PipelineInput, prompt: str) -> str:
         """Llama al escritor; si falla con error no reintentable, usa ``fallback_writer_agent``."""
