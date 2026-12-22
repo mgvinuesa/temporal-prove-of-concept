@@ -22,6 +22,7 @@ reserve_budget ─► researcher-web  ┐
 | Tipos | Dataclasses de entrada/salida y tipos de error (`ErrorType`) | `poc/models.py` |
 | Ejecutor | Worker en la task queue `agents` (configurable) | `poc/worker.py`, `poc/config.py` |
 | Escenarios y CLI | Inyección de fallos por agente | `poc/run.py` |
+| Revisión humana externa | Webhook saliente + Update desde un gateway de callbacks | `poc/review/` |
 
 Políticas: los agentes LLM tienen backoff exponencial 1 s → 2 s → 4 s → 8 s (máx 10 s), 5 intentos,
 `start_to_close` 60 s y `heartbeat_timeout` 5 s; el error `InvalidPrompt` es no reintentable.
@@ -169,6 +170,79 @@ lo que sirvió para comprobar el fallback con un error de verdad):
 En `cli-flaky`, Codex respondió al 2º intento (`OK en 103.0s, 2 intentos`). En `cli-missing`, el proveedor
 inexistente falló al instante sin reintentos y Codex hizo la síntesis. Para usar Claude Code en estos
 procesos sin intervención, renueva el login (`claude auth login`) o usa `claude setup-token`.
+
+## Revisión humana fuera de Temporal (webhook + callback)
+
+`ContentReviewWorkflow` (`poc/review/`) redacta un contenido y lo itera con un revisor humano que
+trabaja en un **portal externo**. La decisión no se toma en Temporal (ni UI ni CLI): el portal es un
+sistema independiente que solo habla HTTP.
+
+```
+ ContentReviewWorkflow                      Portal de revisión (:8000)        Revisor
+  │ draft_content (ronda N, feedback)         (no sabe nada de Temporal)
+  │ send_review_webhook ── POST firmado ──►  /api/reviews  ──── UI web ────►  Aprobar /
+  │   (reintentos si el portal cae)                                            Pedir cambios /
+  │ wait_condition(timeout)                                                    Rechazar
+  │                                                │ callback firmado
+  │ ◄── Update submit_review (validado) ── Gateway de callbacks (:8001) ◄──────┘
+  ├─ approved          → publish → completed
+  ├─ changes_requested → nueva ronda con el comentario como feedback
+  ├─ rejected          → falla con ReviewRejected
+  └─ sin decisión      → close_review en el portal → falla con ReviewTimeout
+```
+
+| Pieza | Fichero | Papel |
+|---|---|---|
+| Workflow | `poc/review/workflow.py` | Bucle redacción → webhook → espera; Update `submit_review` con validador |
+| Activities | `poc/review/activities.py` | `draft_content`, `send_review_webhook`, `close_review` (HTTP al portal) |
+| Portal | `poc/review/portal.py` | Sistema externo simulado: UI web, API JSON, persistencia en `review_portal.json` |
+| Gateway | `poc/review/gateway.py` | Recibe el callback y lo entrega al workflow con `execute_update` |
+| Firma | `poc/review/signing.py` | HMAC-SHA256 (`X-Signature`) en ambos sentidos |
+
+Decisiones de diseño:
+
+- **Update en vez de signal**: el validador rechaza sin tocar el historial las decisiones de rondas
+  antiguas, duplicadas o "pedir cambios" sin comentario, y el portal recibe el error en el momento (409).
+  Con una signal el portal recibiría un OK aunque el workflow la ignorase.
+- **Webhook idempotente**: `review_id = <workflow_id>-r<ronda>` viaja como `Idempotency-Key`; si Temporal
+  reintenta el envío, el portal no duplica la revisión.
+- **Reintentos del webhook separados de la espera humana**: el envío es una activity con backoff
+  (2 s → 30 s, hasta 10 min); la espera es un `wait_condition` con su propio timeout. Así un portal
+  caído no consume el plazo del revisor ni un revisor lento provoca reenvíos.
+- **Cierre en timeout**: si nadie decide, el workflow pide al portal que cierre la revisión para que
+  nadie la apruebe tarde.
+
+### Puesta en marcha
+
+Además del servidor y el worker, arranca el portal y el gateway (pueden ir por separado con `portal`
+o `gateway`):
+
+```powershell
+uv run python -m poc.review.services
+```
+
+```powershell
+uv run python -m poc.run start review-portal
+```
+
+Abre http://localhost:8000, entra en la revisión pendiente y decide. Otros escenarios: `review-timeout`
+(30 s sin decisión) y `review-codex` (redacta Codex con el CLI real aplicando el feedback).
+Configuración: `REVIEW_PORTAL_URL`, `REVIEW_GATEWAY_URL` y `REVIEW_WEBHOOK_SECRET` (ver `poc/config.py`).
+Para probar reintentos sin apagar el portal: `POST http://localhost:8000/admin/fail?count=3` hace que
+los 3 siguientes webhooks devuelvan 503.
+
+### Resultados verificados
+
+| Caso | Resultado observado |
+|---|---|
+| Pedir cambios sin comentario | el validador del workflow lo rechaza: 409 «Pedir cambios requiere un comentario» |
+| Pedir cambios con comentario | ronda 2 con el comentario aplicado al borrador; aprobada → publicado en `out/` |
+| Decidir una ronda antigua desde el portal | 409 del portal: «ya no está pendiente» |
+| Callback directo al gateway con una ronda antigua | 409 del workflow: «no está pendiente (pendiente: …-r2)» |
+| Callback con firma falsa | 401 «firma inválida» |
+| Rechazo | el workflow falla con `ReviewRejected: Rechazado por Luis: …` |
+| Sin decisión en 30 s | `close_review` → el portal la marca `closed (timeout)`; aprobar después da 409 |
+| Portal apagado ~45 s | webhook entregado en el **intento 6** (12:36:16 → 12:37:26), una sola revisión creada |
 
 ## Notas
 
