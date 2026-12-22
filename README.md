@@ -10,16 +10,17 @@ reserve_budget ─► researcher-web  ┐
                   researcher-docs ├─► writer ─► reviewer ─┐ (rechaza → rewrite, máx 3 rondas)
                   researcher-code ┘   │ fatal              ▼
                                       └► fallback_writer  [aprobación humana] ─► publish ─► notify
-                         cualquier fallo final ─► compensaciones en orden inverso (unpublish, release_budget)
+                cualquier fallo final o cancelación ─► compensaciones en orden inverso (unpublish, release_budget)
 ```
 
 | Pieza | Concepto Temporal | Fichero |
 |---|---|---|
-| Orquestador | Workflow (determinista, se reconstruye por replay) | `poc/workflows.py` |
+| Orquestador | Workflow `AgentPipelineWorkflow` (determinista, se reconstruye por replay) | `poc/pipeline_workflow.py` |
 | Agentes / herramientas | Activities (todo lo no determinista: LLM, red, ficheros) | `poc/agents.py` |
-| Estado consultable | `@workflow.query get_state` | `poc/workflows.py` |
-| Aprobación humana | `@workflow.signal approve/reject` + `wait_condition` con timeout | `poc/workflows.py` |
-| Ejecutor | Worker en la task queue `agents` | `poc/worker.py` |
+| Estado consultable | `@workflow.query get_state` (paso + eventos, helpers comunes en `EventLog`) | `poc/pipeline_workflow.py`, `poc/workflow_state.py` |
+| Aprobación humana | `@workflow.signal approve/reject` + `wait_condition` con timeout | `poc/pipeline_workflow.py` |
+| Tipos | Dataclasses de entrada/salida y tipos de error (`ErrorType`) | `poc/models.py` |
+| Ejecutor | Worker en la task queue `agents` (configurable) | `poc/worker.py`, `poc/config.py` |
 | Escenarios y CLI | Inyección de fallos por agente | `poc/run.py` |
 
 Políticas: los agentes LLM tienen backoff exponencial 1 s → 2 s → 4 s → 8 s (máx 10 s), 5 intentos,
@@ -51,8 +52,26 @@ uv run python -m poc.run list
 uv run python -m poc.run start transient
 ```
 
-Otros comandos: `state <workflow_id>`, `approve|reject <workflow_id> [comentario]`, `watch <workflow_id>`.
+Otros comandos: `state <workflow_id>`, `approve|reject <workflow_id> [comentario]`, `cancel <workflow_id>`,
+`watch <workflow_id>`.
 Las horas de los eventos del workflow están en UTC (`workflow.now()`).
+
+### Configuración
+
+| Variable | Por defecto | Uso |
+|---|---|---|
+| `TEMPORAL_ADDRESS` | `localhost:7233` | servidor Temporal |
+| `TEMPORAL_TASK_QUEUE` | `agents` | cola del worker y del lanzador (deben coincidir) |
+
+Para probar otra versión del código sin interferir con un worker ya arrancado, usa otra cola en ambos procesos:
+
+```powershell
+$env:TEMPORAL_TASK_QUEUE = "review"; uv run python -m poc.worker
+```
+
+```powershell
+$env:TEMPORAL_TASK_QUEUE = "review"; uv run python -m poc.run start happy
+```
 
 ## Escenarios (todos verificados)
 
@@ -64,7 +83,7 @@ Las horas de los eventos del workflow están en UTC (`workflow.now()`).
 | `fatal` | `writer` lanza error no reintentable | sin reintentos; el workflow cambia a `fallback_writer` → completed |
 | `timeout` | `writer` se cuelga 15 s sin heartbeat | heartbeat timeout a los 5 s → intento 2 OK |
 | `review` | el revisor rechaza la ronda 1 | rewrite → ronda 2 aprobada |
-| `human` | requiere aprobación (timeout 120 s) | queda en `waiting_approval`; con `approve` sigue, con `reject` o sin respuesta compensa |
+| `human` | requiere aprobación (timeout 120 s) | queda en `waiting_approval`; con `approve` sigue, con `reject` o sin respuesta compensa; con `cancel` compensa `release_budget` y termina cancelado |
 | `crash` | `writer` trabaja 30 s guardando checkpoint con heartbeat | ver abajo |
 | `saga` | `notify` falla tras publicar | `unpublish` (borra `out/<id>.md`) + `release_budget` → failed |
 
@@ -106,12 +125,13 @@ activity, `run_cli_agent` (`poc/cli_agents.py`):
 | Copilot | `copilot -p "<prompt>" -s --no-color` |
 
 La activity hace heartbeat cada 5 s mientras el proceso corre (si el worker muere, Temporal reprograma
-la llamada) y, si Temporal la cancela por timeout, mata el proceso. Los fallos se clasifican por la salida:
+la llamada) y, si Temporal la cancela (timeout, cancelación del workflow) o falla por cualquier otra causa,
+mata el proceso y espera a que termine. Los fallos se clasifican por la salida:
 
 | Tipo | Cuándo | ¿Se reintenta? |
 |---|---|---|
 | `AuthError` | login caducado, 401/403 | No → fallback a otro proveedor |
-| `CliMissing` | el ejecutable no existe | No |
+| `CliMissing` | el ejecutable no existe o el proveedor es desconocido | No |
 | `RateLimited` | 429, cuota | Sí (backoff 5 s, 10 s; 3 intentos) |
 | `CliError` | cualquier otro exit ≠ 0 o salida vacía | Sí |
 
