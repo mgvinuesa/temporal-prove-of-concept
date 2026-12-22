@@ -18,7 +18,7 @@ import time
 from typing import Any
 
 from temporalio.client import Client, WorkflowFailureError, WorkflowHandle
-from temporalio.exceptions import ApplicationError
+from temporalio.exceptions import ApplicationError, CancelledError
 
 from poc.cli_workflow import MultiCliWorkflow
 from poc.config import TASK_QUEUE, TEMPORAL_ADDRESS
@@ -101,7 +101,8 @@ async def follow(handle: WorkflowHandle) -> None:
         else:
             st = await handle.query(STATE_QUERY)
         _print_events(st, seen)
-        print(f"\nRESULTADO: FAILED -> {cause}")
+        outcome = "CANCELLED" if isinstance(cause, CancelledError) else "FAILED"
+        print(f"\nRESULTADO: {outcome} -> {cause}")
         return
     st = res.get("state", res)
     _print_events(st, seen)
