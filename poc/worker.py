@@ -1,4 +1,9 @@
-"""Worker: proceso que ejecuta workflows y agentes. Puedes matarlo y relanzarlo."""
+"""Worker: proceso que ejecuta los workflows y los agentes. Puedes matarlo y relanzarlo.
+
+  uv run python -m poc.worker
+
+La cola se elige con ``TEMPORAL_TASK_QUEUE`` (ver ``poc.config``).
+"""
 import asyncio
 import logging
 import os
@@ -8,17 +13,18 @@ from temporalio.client import Client
 from temporalio.worker import Worker
 
 from poc.agents import ALL_ACTIVITIES
-from poc.config import TASK_QUEUE, TEMPORAL_ADDRESS
 from poc.cli_agents import run_cli_agent
 from poc.cli_workflow import MultiCliWorkflow
-from poc.workflows import AgentPipelineWorkflow
+from poc.config import TASK_QUEUE, TEMPORAL_ADDRESS
+from poc.pipeline_workflow import AgentPipelineWorkflow
 
 
 async def main() -> None:
+    """Conecta con Temporal y ejecuta el worker hasta Ctrl+C."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
     logging.getLogger("temporalio").setLevel(logging.WARNING)
     logging.getLogger("temporalio.activity").setLevel(logging.INFO)
-    activity.logger.activity_info_on_message = False  # logs más limpios
+    activity.logger.activity_info_on_message = False  # logs más limpios: el prefijo lo pone cada agente
     client = await Client.connect(TEMPORAL_ADDRESS)
     worker = Worker(client, task_queue=TASK_QUEUE, workflows=[AgentPipelineWorkflow, MultiCliWorkflow],
                     activities=[*ALL_ACTIVITIES, run_cli_agent])

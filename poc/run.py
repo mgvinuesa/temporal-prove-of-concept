@@ -14,9 +14,9 @@ import time
 from temporalio.client import Client, WorkflowFailureError, WorkflowHandle
 
 from poc.config import TASK_QUEUE, TEMPORAL_ADDRESS
-from poc.models import Fault, PipelineInput
-from poc.cli_workflow import CliPipelineInput, MultiCliWorkflow
-from poc.workflows import AgentPipelineWorkflow
+from poc.models import CliPipelineInput, Fault, PipelineInput
+from poc.cli_workflow import MultiCliWorkflow
+from poc.pipeline_workflow import AgentPipelineWorkflow
 
 TOPIC = "Orquestación de agentes con Temporal"
 

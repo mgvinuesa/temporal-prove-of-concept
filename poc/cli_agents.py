@@ -15,35 +15,17 @@ import asyncio
 import re
 import shutil
 import tempfile
-from dataclasses import dataclass, field
 from pathlib import Path
 
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
-from poc.models import Fault
+from poc.models import CliResult, CliTask
 
 WORK_DIR = Path(__file__).resolve().parent.parent / "agent_work"
 
 AUTH_RE = re.compile(r"authenticat|log ?in|unauthori[sz]ed|\b401\b|\b403\b|credential|token.*(expired|invalid)", re.I)
 RATE_RE = re.compile(r"\b429\b|rate.?limit|quota|too many requests|overloaded", re.I)
-
-
-@dataclass
-class CliTask:
-    provider: str            # claude | codex | copilot
-    role: str                # para logs/estado: opinion, synthesis...
-    prompt: str
-    fault: Fault = field(default_factory=Fault)
-
-
-@dataclass
-class CliResult:
-    provider: str
-    role: str
-    output: str
-    attempt: int
-    seconds: float
 
 
 def _command(provider: str, prompt: str, tmp: Path) -> tuple[list[str], bytes | None, Path | None]:
