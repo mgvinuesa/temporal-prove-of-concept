@@ -19,6 +19,8 @@ class ErrorType:
     AUTH = "AuthError"                # login caducado, 401/403: no reintentable
     CLI_MISSING = "CliMissing"        # ejecutable o proveedor inexistente: no reintentable
     CLI = "CliError"                  # otro fallo del CLI: reintentable
+    PORTAL_UNAVAILABLE = "PortalUnavailable"  # portal caído o 5xx: reintentable
+    PORTAL_REJECTED = "PortalRejected"        # portal responde 4xx: no reintentable
 
 
 @dataclass
@@ -140,3 +142,66 @@ class CliPipelineInput:
     providers: list[str] = field(default_factory=lambda: list(DEFAULT_PROVIDERS))
     synth_chain: list[str] = field(default_factory=lambda: list(DEFAULT_PROVIDERS))
     faults: dict[str, Fault] = field(default_factory=dict)
+
+
+# --- Revisión humana externa (ContentReviewWorkflow) --------------------------
+
+class ReviewOutcome:
+    """Decisiones que puede devolver el portal de revisión."""
+
+    APPROVED = "approved"
+    CHANGES_REQUESTED = "changes_requested"
+    REJECTED = "rejected"
+    ALL = (APPROVED, CHANGES_REQUESTED, REJECTED)
+
+
+@dataclass
+class ReviewInput:
+    """Entrada de ``ContentReviewWorkflow``.
+
+    Atributos:
+        topic: tema del contenido a redactar.
+        max_rounds: rondas de redacción/revisión antes de dar el contenido por fallido.
+        review_timeout_s: espera máxima de la decisión humana en cada ronda.
+        writer_provider: ``None`` = redactor simulado; ``codex``/``copilot``/``claude`` = CLI real.
+    """
+
+    topic: str
+    max_rounds: int = 3
+    review_timeout_s: int = 600
+    writer_provider: str | None = None
+
+
+@dataclass
+class DraftTask:
+    """Entrada de la activity ``draft_content``: tema, ronda y feedback del revisor."""
+
+    topic: str
+    round: int
+    feedback: list[str] = field(default_factory=list)
+    previous_draft: str = ""
+
+
+@dataclass
+class ReviewRequest:
+    """Petición de revisión que se envía por webhook al portal.
+
+    ``review_id`` es la clave de idempotencia (``<workflow_id>-r<ronda>``): si la
+    activity reintenta el envío, el portal no duplica la revisión.
+    """
+
+    review_id: str
+    workflow_id: str
+    round: int
+    title: str
+    content: str
+
+
+@dataclass
+class ReviewDecision:
+    """Decisión humana que el gateway entrega al workflow mediante un Update."""
+
+    review_id: str
+    decision: str
+    comment: str = ""
+    reviewer: str = "anónimo"

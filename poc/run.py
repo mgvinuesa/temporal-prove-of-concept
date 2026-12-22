@@ -22,8 +22,9 @@ from temporalio.exceptions import ApplicationError, CancelledError
 
 from poc.cli_workflow import MultiCliWorkflow
 from poc.config import TASK_QUEUE, TEMPORAL_ADDRESS
-from poc.models import CliPipelineInput, Fault, PipelineInput
+from poc.models import CliPipelineInput, Fault, PipelineInput, ReviewInput
 from poc.pipeline_workflow import AgentPipelineWorkflow
+from poc.review.workflow import ContentReviewWorkflow
 
 STATE_QUERY = "get_state"  # query común a ambos workflows (se invoca por nombre)
 UI_URL = "http://localhost:8233/namespaces/default/workflows"
@@ -64,6 +65,16 @@ CLI_SCENARIOS: dict[str, tuple[str, CliPipelineInput]] = {
                   CliPipelineInput(QUESTION, faults={"codex": Fault("transient", fail_attempts=1)})),
     "cli-missing": ("Un proveedor inexistente -> CliMissing no reintentable; el resto sigue",
                     CliPipelineInput(QUESTION, providers=["gemini", "codex"], synth_chain=["gemini", "codex"])),
+}
+
+# Revisión humana fuera de Temporal: necesitan `uv run python -m poc.review.services` en marcha.
+REVIEW_SCENARIOS: dict[str, tuple[str, ReviewInput]] = {
+    "review-portal": ("Revisión en el portal web (http://localhost:8000): aprobar, pedir cambios o rechazar",
+                      ReviewInput(TOPIC)),
+    "review-timeout": ("Nadie revisa en 30 s -> se cierra la revisión en el portal y el workflow falla",
+                       ReviewInput(TOPIC, review_timeout_s=30)),
+    "review-codex": ("Igual que review-portal, pero redacta Codex (CLI real) aplicando el feedback",
+                     ReviewInput(TOPIC, writer_provider="codex")),
 }
 
 
@@ -123,6 +134,9 @@ def _print_list() -> None:
     print("Agentes reales (CLI):")
     for name, (desc, _) in CLI_SCENARIOS.items():
         print(f"  {name:<12} {desc}")
+    print("Revisión humana externa (requiere poc.review.services):")
+    for name, (desc, _) in REVIEW_SCENARIOS.items():
+        print(f"  {name:<15} {desc}")
 
 
 async def main(argv: list[str]) -> None:
@@ -142,6 +156,9 @@ async def main(argv: list[str]) -> None:
             if len(argv) > 2:
                 inp = dataclasses.replace(inp, question=" ".join(argv[2:]))
             run_fn: Any = MultiCliWorkflow.run
+        elif name in REVIEW_SCENARIOS:
+            desc, inp = REVIEW_SCENARIOS[name]
+            run_fn = ContentReviewWorkflow.run
         elif name in SCENARIOS:
             desc, inp = SCENARIOS[name]
             run_fn = AgentPipelineWorkflow.run

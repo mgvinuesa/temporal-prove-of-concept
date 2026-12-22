@@ -10,3 +10,11 @@ import os
 
 TEMPORAL_ADDRESS: str = os.getenv("TEMPORAL_ADDRESS", "localhost:7233")
 TASK_QUEUE: str = os.getenv("TEMPORAL_TASK_QUEUE", "agents")
+
+# --- Revisión humana externa (poc.review) ---
+# Portal de revisión (sistema externo que recibe el webhook) y gateway de callbacks
+# (recibe la decisión del portal y la entrega al workflow). El secreto firma con
+# HMAC-SHA256 los webhooks en ambos sentidos.
+REVIEW_PORTAL_URL: str = os.getenv("REVIEW_PORTAL_URL", "http://localhost:8000")
+REVIEW_GATEWAY_URL: str = os.getenv("REVIEW_GATEWAY_URL", "http://localhost:8001")
+REVIEW_WEBHOOK_SECRET: str = os.getenv("REVIEW_WEBHOOK_SECRET", "dev-secret-solo-para-la-poc")

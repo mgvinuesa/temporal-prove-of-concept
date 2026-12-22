@@ -17,6 +17,8 @@ from poc.cli_agents import run_cli_agent
 from poc.cli_workflow import MultiCliWorkflow
 from poc.config import TASK_QUEUE, TEMPORAL_ADDRESS
 from poc.pipeline_workflow import AgentPipelineWorkflow
+from poc.review.activities import REVIEW_ACTIVITIES
+from poc.review.workflow import ContentReviewWorkflow
 
 
 async def main() -> None:
@@ -26,8 +28,8 @@ async def main() -> None:
     logging.getLogger("temporalio.activity").setLevel(logging.INFO)
     activity.logger.activity_info_on_message = False  # logs más limpios: el prefijo lo pone cada agente
     client = await Client.connect(TEMPORAL_ADDRESS)
-    worker = Worker(client, task_queue=TASK_QUEUE, workflows=[AgentPipelineWorkflow, MultiCliWorkflow],
-                    activities=[*ALL_ACTIVITIES, run_cli_agent])
+    worker = Worker(client, task_queue=TASK_QUEUE, workflows=[AgentPipelineWorkflow, MultiCliWorkflow, ContentReviewWorkflow],
+                    activities=[*ALL_ACTIVITIES, run_cli_agent, *REVIEW_ACTIVITIES])
     print(f"Worker escuchando en la cola '{TASK_QUEUE}' (pid {os.getpid()}). Ctrl+C para parar.", flush=True)
     await worker.run()
 

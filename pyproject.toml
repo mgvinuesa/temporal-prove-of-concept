@@ -5,6 +5,7 @@ description = "POC: orquestación de agentes de IA (simulados y CLI reales) con 
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "aiohttp>=3.14.5",
     "temporalio>=1.38.0",
 ]
 
